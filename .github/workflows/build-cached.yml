@@ -609,7 +609,10 @@ jobs:
       # ─── Save build tree to GitHub Releases ────────────────────────────
       - name: Save build tree cache
         if: always() && inputs.action != 'probe'
-        timeout-minutes: 80
+        # The build and the release are already done by the time this runs; a
+        # slow or interrupted cache upload must not turn that into a failed run.
+        continue-on-error: true
+        timeout-minutes: 150
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
