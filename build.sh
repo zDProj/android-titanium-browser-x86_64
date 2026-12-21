@@ -15,13 +15,25 @@ set_keys
 export VERSION=$(grep -m1 -o '[0-9]\+\(\.[0-9]\+\)\{3\}' vanadium/args.gn)
 export CHROMIUM_SOURCE=https://chromium.googlesource.com/chromium/src.git # https://github.com/chromium/chromium.git
 export DEBIAN_FRONTEND=noninteractive
+# needrestart asks "which services should be restarted?" after an apt upgrade.
+# With no usable TTY that read never returns and the whole session sits there
+# until its build budget expires (seen: 3h16m stuck at 0% compiled).
+export NEEDRESTART_SUSPEND=1
 
 echo "=== Target Chromium Version: $VERSION | CPUs: $(nproc) | $(date) ==="
 
 # ─── APT dependencies ────────────────────────────────────────────────
-sudo apt-get update
-sudo apt-get install -y sudo lsb-release file nano git curl python3 python3-pillow imagemagick librsvg2-bin ccache
-sudo dpkg --add-architecture i386; sudo apt-get update; sudo apt-get install -y libgcc-s1:i386
+# sudo resets the environment, so pass the noninteractive settings through
+# `env` explicitly. Every apt call gets stdin from /dev/null (a prompt then
+# gets EOF instead of blocking forever) and a timeout so a slow mirror cannot
+# eat the compile budget.
+APT="timeout 900 sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 NEEDRESTART_MODE=l"
+DPKG_OPTS="-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold"
+$APT apt-get update </dev/null
+$APT apt-get install -y $DPKG_OPTS sudo lsb-release file nano git curl python3 python3-pillow imagemagick librsvg2-bin ccache </dev/null
+sudo dpkg --add-architecture i386
+$APT apt-get update </dev/null
+$APT apt-get install -y $DPKG_OPTS libgcc-s1:i386 </dev/null
 
 # ─── ccache setup ─────────────────────────────────────────────────────
 # CCACHE_DIR can be set by the workflow (e.g. /data/ccache-browser for

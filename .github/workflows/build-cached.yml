@@ -98,7 +98,7 @@ jobs:
             /usr/lib/mono
           sudo docker image prune -af >/dev/null 2>&1 || true
           sudo apt-get clean
-          command -v zstd >/dev/null || sudo apt-get install -y zstd
+          command -v zstd >/dev/null || sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_SUSPEND=1 apt-get install -y zstd </dev/null
           echo "free after: $(df -BG --output=avail / | tail -1 | awk '{print $1}')"
 
       # ─── Checkout build scripts ────────────────────────────────────────
