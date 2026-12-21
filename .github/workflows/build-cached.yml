@@ -554,6 +554,8 @@ jobs:
       - name: Prepare release APK
         id: release
         if: always() && inputs.action != 'probe'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -eo pipefail
           # out/release does not exist yet when a cold build fails before
@@ -567,6 +569,15 @@ jobs:
             exit 0
           fi
           RELEASE_APK="${VERSION}-${{ env.unix_time }}-x86_64.apk"
+          # A resumed session over an already-built tree must not attach another
+          # identical ~360 MB asset to the same release.
+          want=$(sha256sum "$APK" | cut -d' ' -f1)
+          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$VERSION" \
+               --jq '.assets[].digest' 2>/dev/null | grep -qx "sha256:$want"; then
+            echo "::notice::Identical APK ($want) already attached to v$VERSION; skipping duplicate upload"
+            echo "apk_found=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           cp "$APK" "$RELEASE_APK"
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "RELEASE_APK=$RELEASE_APK" >> "$GITHUB_ENV"
@@ -635,16 +646,9 @@ jobs:
           generation=$(( ${previous:-0} + 1 ))
           tag=$(printf 'g%03d' "$generation")
           rm -rf cache; mkdir -p cache
+          export tag
 
           echo "::notice::Caching tree: objects=$(find chromium/src/out -name '*.o' 2>/dev/null | wc -l)"
-
-          # PAX format preserves sub-second mtimes so siso doesn't consider
-          # restored objects stale (critical for incremental build correctness).
-          # Stream tar directly into split to avoid writing a duplicate 30GB un-split file.
-          tar --format=pax --exclude='chromium/src/out/release/*.apk' -I 'zstd -1 -T0' -cf - chromium \
-            | split -b 1500M -d -a 3 - "cache/${tag}-part-"
-          parts=$(find cache -maxdepth 1 -name "${tag}-part-*" | wc -l)
-          echo "Cache ${tag}: ${parts} parts, $(du -sh cache | cut -f1)"
 
           # Create build-cache release if it doesn't exist
           gh release view build-cache --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
@@ -661,11 +665,37 @@ jobs:
                 gh release delete-asset build-cache "$old" --repo "$GITHUB_REPOSITORY" --yes >/dev/null
               done || true
 
-          # Upload new parts and delete each locally once uploaded to free disk space
-          for f in cache/"${tag}"-part-*; do
-            retry gh release upload build-cache "$f" --repo "$GITHUB_REPOSITORY" --clobber
-            rm -f "$f"
-          done
+          # PAX format preserves sub-second mtimes so siso doesn't consider
+          # restored objects stale (critical for incremental build correctness).
+          #
+          # split --filter hands each 1.5 GB chunk straight to an uploader that
+          # publishes it and deletes it, so peak local usage is one part instead
+          # of the whole ~35 GB tree. Writing every part before uploading any
+          # filled /data to 100% and killed the save (g010).
+          tar --format=pax --exclude='chromium/src/out/release/*.apk' -I 'zstd -1 -T0' -cf - chromium \
+            | split -b 1500M -d -a 3 \
+                --filter='
+                  f="$FILE"
+                  cat > "$f" || exit 1
+                  n=0
+                  until gh release upload build-cache "$f" --repo "$GITHUB_REPOSITORY" --clobber; do
+                    n=$((n + 1))
+                    if [ "$n" -ge 5 ]; then
+                      echo "::error::upload failed for $f" >&2
+                      exit 1
+                    fi
+                    echo "upload of $f failed (attempt $n); retrying in $((n * 20))s" >&2
+                    sleep $((n * 20))
+                  done
+                  rm -f "$f"
+                ' - "cache/${tag}-part-"
+          parts=$(gh release view build-cache --repo "$GITHUB_REPOSITORY" --json assets \
+            --jq '.assets[].name' | grep -cE "^${tag}-part-" || true)
+          echo "Cache ${tag}: ${parts} parts uploaded, $(du -sh cache | cut -f1) left on disk"
+          if [ "${parts:-0}" -lt 1 ]; then
+            echo "::error::No cache parts were uploaded for ${tag}" >&2
+            exit 1
+          fi
 
           # Write manifest last — a half-uploaded generation is never advertised
           recipe="${{ steps.recipe.outputs.fingerprint }}"
