@@ -75,7 +75,10 @@ jobs:
     outputs:
       has_apk: ${{ steps.hasapk.outputs.value }}
     runs-on: ${{ (inputs.action == 'seed' && 'self-hosted') || (github.event_name == 'workflow_dispatch' && inputs.runner) || 'ubuntu-latest' }}
-    timeout-minutes: 355
+    # The tree cache is now ~69 GB and uploading it can take well over an
+    # hour. Keep the job alive long enough for the build, release, and cache
+    # save to finish instead of being cancelled at 5h55m.
+    timeout-minutes: 720
     steps:
       # ─── Reclaim disk space on GitHub-hosted runners ───────────────────
       - name: Free disk space (GitHub-hosted)
@@ -631,7 +634,9 @@ jobs:
         # The build and the release are already done by the time this runs; a
         # slow or interrupted cache upload must not turn that into a failed run.
         continue-on-error: true
-        timeout-minutes: 150
+        # The upgraded tree is ~69 GB; the previous 150-minute limit was not
+        # enough on this runner.
+        timeout-minutes: 300
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

@@ -121,16 +121,20 @@ apply_patch_series() {
 resume_tree=0
 upgrade_tree=0
 if [ "$RESUME" = "1" ] && [ -d out/Default ]; then
-    if [ "${UPGRADE_CACHE:-0}" = "1" ]; then
+    if [ -n "$prepared_version" ] && [ "$prepared_version" = "$VERSION" ]; then
+        # The marker is written only after a successful prepare, so an exact
+        # match means this tree is already at the target version. Trust it
+        # over UPGRADE_CACHE: the cache metadata may still describe an older
+        # generation, but re-running the upgrade would discard the patch
+        # commits and repeat fetch/sync for no reason.
+        resume_tree=1
+        echo "::notice::Resuming cached checkout ($VERSION) — skipping fetch, patches, and runhooks"
+    elif [ "${UPGRADE_CACHE:-0}" = "1" ]; then
         # The workflow decided this cached tree no longer matches the recipe
         # (new Chromium version, patch.sh change, ...). Re-fetch sources but
         # keep third_party checkouts and out/Default objects.
         upgrade_tree=1
         echo "::notice::Upgrading cached tree (${prepared_version:-unknown} -> $VERSION) in place; build objects kept"
-    elif [ -n "$prepared_version" ] && [ "$prepared_version" = "$VERSION" ]; then
-        # An exact version match with a prepared marker resumes directly.
-        resume_tree=1
-        echo "::notice::Resuming cached checkout ($VERSION) — skipping fetch, patches, and runhooks"
     else
         upgrade_tree=1
         echo "::notice::Cached tree version (${prepared_version:-unknown}) does not match $VERSION — upgrading in place"
