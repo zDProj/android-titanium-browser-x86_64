@@ -718,41 +718,14 @@ jobs:
           retry gh release upload build-cache "cache/${tag}.meta" --repo "$GITHUB_REPOSITORY" --clobber \
             || echo "::warning::Could not upload ${tag}.meta; retention falls back to the newest generation"
 
-          # Retention. A published APK makes this generation known-good, so all
-          # older trees can go. Otherwise keep this generation plus the newest
-          # known-good one (or, if none is marked, the newest other), so an
-          # upgrade in progress never destroys the last working tree.
+          # Retention: keep only the generation this session just completed.
+          # By now every part plus .meta has been uploaded and manifest.txt
+          # advertises it, so older trees are just dead weight (~37 GB each).
           assets=$(gh release view build-cache --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
-          if [ -n "$apk" ]; then
-            echo "::notice::$tag published an APK; pruning every older generation"
-            keep_pattern="^${tag}(-part-|\.meta\$)"
-          else
-            keep_good=''
-            for meta in $(printf '%s\n' "$assets" | grep -E '^g[0-9]{3}\.meta$' || true); do
-              old=${meta%.meta}
-              [ "$old" = "$tag" ] && continue
-              gh release download build-cache --pattern "$meta" --dir cache --clobber >/dev/null 2>&1 || continue
-              if grep -q '^apk=.' "cache/$meta"; then
-                keep_good=$old
-              fi
-            done
-            if [ -z "$keep_good" ]; then
-              # Compatibility with generations saved before .meta assets
-              # existed (and with partial chains): fall back to the newest
-              # other generation.
-              keep_good=$(printf '%s\n' "$assets" | grep -E '^g[0-9]{3}-part-' | cut -d- -f1 | grep -vx "$tag" | sort -u | tail -1 || true)
-              echo "::notice::No generation recorded with a published APK; keeping newest other generation ${keep_good:-none}"
-            else
-              echo "::notice::Keeping last known-good generation $keep_good alongside $tag"
-            fi
-            if [ -n "$keep_good" ]; then
-              keep_pattern="^(${tag}|${keep_good})(-part-|\.meta\$)"
-            else
-              keep_pattern="^${tag}(-part-|\.meta\$)"
-            fi
-          fi
+          keep_pattern="^${tag}(-part-|\.meta\$)"
+          echo "::notice::Pruning every cache generation older than $tag"
 
-          # Delete every generation that is neither the new one nor the keeper
+          # Delete every generation that is not the current one
           printf '%s\n' "$assets" \
             | grep -E '^g[0-9]{3}(-part-|\.meta$)' | grep -Ev "$keep_pattern" \
             | while read -r stale; do
