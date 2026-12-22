@@ -12,7 +12,10 @@ case "$RESUME" in
 esac
 
 set_keys
-export VERSION=$(grep -m1 -o '[0-9]\+\(\.[0-9]\+\)\{3\}' vanadium/args.gn)
+if [ -z "${VERSION:-}" ]; then
+    echo "::error::Could not determine Chromium VERSION from vanadium tag or args.gn" >&2
+    exit 1
+fi
 export CHROMIUM_SOURCE=https://chromium.googlesource.com/chromium/src.git # https://github.com/chromium/chromium.git
 export DEBIAN_FRONTEND=noninteractive
 # needrestart asks "which services should be restarted?" after an apt upgrade.

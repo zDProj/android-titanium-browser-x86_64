@@ -111,9 +111,28 @@ jobs:
       # ─── Determine Chromium version ────────────────────────────────────
       - name: Get Chromium version
         run: |
-          VERSION=$(grep -m1 -oE '[0-9]+(\.[0-9]+){3}' vanadium/args.gn)
+          # Vanadium >= 159 no longer records the Chromium version in args.gn;
+          # derive it from the checked-out vanadium tag instead (tag names are
+          # <version>.0), falling back to args.gn for older checkouts.
+          get_exact_version() {
+            { git -C vanadium describe --tags --exact-match 2>/dev/null || true; } \
+              | grep -m1 -oE '^[0-9]+(\.[0-9]+){3}' || true
+          }
+          VERSION=$(get_exact_version)
+          if [ -z "$VERSION" ] && [ -f vanadium/args.gn ]; then
+            VERSION=$(grep -m1 -oE '[0-9]+(\.[0-9]+){3}' vanadium/args.gn || true)
+          fi
           if [ -z "$VERSION" ]; then
-            echo "::error::Could not determine Chromium VERSION from vanadium/args.gn"
+            # Shallow / stale submodule checkouts may lack the current tag.
+            git -C vanadium fetch --tags --quiet || true
+            VERSION=$(get_exact_version)
+          fi
+          if [ -z "$VERSION" ]; then
+            VERSION=$(git -C vanadium describe --tags 2>/dev/null \
+              | grep -m1 -oE '^[0-9]+(\.[0-9]+){3}' || true)
+          fi
+          if [ -z "$VERSION" ]; then
+            echo "::error::Could not determine Chromium VERSION from vanadium tag or args.gn"
             exit 1
           fi
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
