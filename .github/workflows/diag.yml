@@ -1,0 +1,41 @@
+name: diag
+
+on:
+  workflow_dispatch:
+
+jobs:
+  diag:
+    runs-on: self-hosted
+    timeout-minutes: 20
+    steps:
+      - name: Inspect existing build workspace (read-only)
+        run: |
+          set +e
+          echo "=== pwd ==="
+          pwd
+          echo "=== date ==="
+          date -u
+          echo "=== df ==="
+          df -h / /data 2>/dev/null
+          echo "=== workspace size ==="
+          du -sh . 2>/dev/null
+          du -sh chromium 2>/dev/null
+          echo "=== object count ==="
+          find chromium/src/out -name '*.o' 2>/dev/null | wc -l
+          echo "=== build.log stat ==="
+          ls -l --time-style=full-iso build.log 2>/dev/null
+          echo "=== build.log tail ==="
+          tail -n 120 build.log 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g'
+          echo "=== last counters ==="
+          grep -oE '\[[0-9]+/[0-9]+\]' build.log 2>/dev/null | tail -5
+          echo "=== last output/done lines ==="
+          grep -aE '\[done\]|\[output\]|error:|FAILED|Killed|No space' build.log 2>/dev/null | tail -25
+          echo "=== apk ==="
+          ls -l chromium/src/out/release/*.apk 2>/dev/null
+          echo "=== objects modified since 06:00 ==="
+          find chromium/src/out -name '*.o' -newermt '2026-12-22 06:00' 2>/dev/null | wc -l
+          echo "=== newest objects ==="
+          find chromium/src/out -name '*.o' -printf '%TY-%Tm-%Td %TH:%TM:%TS %p\n' 2>/dev/null | sort | tail -5
+          echo "=== build processes ==="
+          ps aux | grep -E 'siso|ninja|clang|build.sh' | grep -v grep | head
+          echo "=== done ==="
